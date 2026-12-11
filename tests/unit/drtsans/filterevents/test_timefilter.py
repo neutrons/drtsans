@@ -343,30 +343,42 @@ def test_periodic_time_filter_generate_filter(mock_create_log, mock_gef):
     assert kwargs["LogValueInterval"] == 1
 
 
+def _periodic_comment(lower: float, upper: float) -> str:
+    """Comment written by GenerateEventsFilter for the log-value bin between ``lower`` and ``upper``."""
+    return f"Log.periodic_time_slicing.From.{lower}.To.{upper}.Value-change-direction:both"
+
+
+@pytest.mark.parametrize(
+    "interval, period, bins, expected_windows",
+    [
+        (5.0, 60.0, [(-0.5, 0.5), (0.5, 1.5)], [(0.0, 5.0), (5.0, 10.0)]),
+        # period not a multiple of the interval: the last window is limited to the period
+        (3.0, 8.0, [(-0.5, 0.5), (0.5, 1.5), (1.5, 2.5)], [(0.0, 3.0), (3.0, 6.0), (6.0, 8.0)]),
+        (2.0, 4.0, [(-0.5, 0.5), (0.5, 1.5)], [(0.0, 2.0), (2.0, 4.0)]),
+        # bins aligned to the integers give the same windows as centred bins
+        (5.0, 60.0, [(0.0, 1.0), (1.0, 2.0)], [(0.0, 5.0), (5.0, 10.0)]),
+    ],
+    ids=["centred bins", "last window limited to the period", "interval 2 period 4", "edge-aligned bins"],
+)
 @patch("drtsans.filterevents.basefilter.SampleLogs")
 @patch("drtsans.filterevents.basefilter.workspace_handle")
 @patch("drtsans.filterevents.timefilter.PeriodicTimeFilter._create_periodic_log")
-def test_periodic_time_inject_metadata(mock_create_log, mock_workspace_handle, mock_samplelogs_cls):
-    # Comment format parsed by the regex: "...From.X.To.Y.Value..."
-    comments = [
-        "Splitter.From.0.To.1.Value.0",
-        "Splitter.From.1.To.2.Value.1",
-    ]
+def test_periodic_time_inject_metadata(
+    mock_create_log, mock_workspace_handle, mock_samplelogs_cls, interval, period, bins, expected_windows
+):
+    # Arrange: comments in the format written by GenerateEventsFilter
+    comments = [_periodic_comment(lower, upper) for lower, upper in bins]
     mock_workspace_handle.return_value = _make_workspace_group(comments)
     samplelogs_instances = [MagicMock() for _ in comments]
     mock_samplelogs_cls.side_effect = samplelogs_instances
 
-    PeriodicTimeFilter(MagicMock(), time_interval=5.0, time_period=60.0).inject_metadata("output_ws")
+    # Act
+    PeriodicTimeFilter(MagicMock(), time_interval=interval, time_period=period).inject_metadata("output_ws")
 
-    sl0 = samplelogs_instances[0]
-    sl0.insert.assert_any_call("slice_parameter", "periodic time from start")
-    sl0.insert.assert_any_call("slice_interval", 5.0)
-    sl0.insert.assert_any_call("slice_period", 60.0)
-    # log_start=0, log_end=1  →  0*5=0 s, 1*5=5 s
-    sl0.insert.assert_any_call("slice_start", 0.0, "seconds")
-    sl0.insert.assert_any_call("slice_end", 5.0, "seconds")
-
-    sl1 = samplelogs_instances[1]
-    # log_start=1, log_end=2  →  1*5=5 s, 2*5=10 s
-    sl1.insert.assert_any_call("slice_start", 5.0, "seconds")
-    sl1.insert.assert_any_call("slice_end", 10.0, "seconds")
+    # Assert
+    for samplelogs, (start, end) in zip(samplelogs_instances, expected_windows):
+        samplelogs.insert.assert_any_call("slice_parameter", "periodic time from start")
+        samplelogs.insert.assert_any_call("slice_interval", interval)
+        samplelogs.insert.assert_any_call("slice_period", period)
+        samplelogs.insert.assert_any_call("slice_start", start, "seconds")
+        samplelogs.insert.assert_any_call("slice_end", end, "seconds")

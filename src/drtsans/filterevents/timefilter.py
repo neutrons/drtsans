@@ -395,7 +395,8 @@ class PeriodicTimeFilter(FilterStrategy):
         Inject metadata into all periodically-filtered slices.
 
         Adds common metadata and periodic time-specific information to each
-        workspace in the group.
+        workspace in the group. ``slice_start`` and ``slice_end`` are the bounds of the slice's
+        window, in seconds from the start of each period.
 
         Parameters
         ----------
@@ -403,12 +404,17 @@ class PeriodicTimeFilter(FilterStrategy):
             The workspace group (or its name) containing the filtered workspaces
         """
         for _, samplelogs, slice_info in self._inject_common_metadata(workspace):
-            slice_start_str, slice_end_str = re.sub(r".*\.From\.|\.Value.*", "", slice_info).split(".To.")
-            log_start = float(slice_start_str)
-            log_end = float(slice_end_str)
+            slice_start_str, _ = re.sub(r".*\.From\.|\.Value.*", "", slice_info).split(".To.")
+            # The synthetic log takes integer values only, and each log-value bin of width one contains exactly one
+            # of them (the bin "From.-0.5.To.0.5" is window 0). The bin edges are not times, so the window is
+            # derived from the index.
+            window_index = math.ceil(float(slice_start_str))
+            window_start = window_index * self.time_interval
+            # The last window of a period is shorter when the period is not a multiple of the interval
+            window_end = min((window_index + 1) * self.time_interval, self.time_period)
 
             samplelogs.insert("slice_parameter", "periodic time from start")
             samplelogs.insert("slice_interval", self.time_interval)
             samplelogs.insert("slice_period", self.time_period)
-            samplelogs.insert("slice_start", log_start * self.time_interval, "seconds")
-            samplelogs.insert("slice_end", log_end * self.time_interval, "seconds")
+            samplelogs.insert("slice_start", window_start, "seconds")
+            samplelogs.insert("slice_end", window_end, "seconds")

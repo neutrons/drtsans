@@ -476,3 +476,62 @@ def test_time_slice_partition_with_load_time_cutoffs(datarepo_dir):
 
 if __name__ == "__main__":
     pytest.main([__file__])
+
+
+@pytest.mark.datarepo
+@pytest.mark.parametrize(
+    "time_interval, time_period, time_offset, expected_windows",
+    [
+        (3.0, 8.0, 0.0, [(0, 3), (3, 6), (6, 8)]),
+        (2.0, 4.0, 1.0, [(0, 2), (2, 4)]),
+    ],
+    ids=["period not a multiple of the interval", "offset one second"],
+)
+def test_periodic_time_slice_windows(datarepo_dir, time_interval, time_period, time_offset, expected_windows):
+    """Each periodic slice records its window within the period, and holds only events inside that window."""
+    # Arrange: 300 s GPSANS run
+    filename = os.path.join(datarepo_dir.gpsans, "CG2_9166.nxs.h5")
+    existing_workspaces = set(mtd.getObjectNames())
+    # FilterEvents places an event by its pulse time plus its time of flight, so an event can be recorded up to one
+    # pulse period before the start of its window
+    tolerance = 1.0 / 60.0
+
+    try:
+        # Act
+        split_group = load_and_split(
+            filename,
+            sample_to_si_name="CG2:CS:SampleToSi",
+            si_nominal_distance=0.0,
+            time_interval=time_interval,
+            time_period=time_period,
+            time_offset=time_offset,
+            output_workspace="periodic_time_slice_windows",
+        )
+
+        # Assert
+        assert split_group.getNumberOfEntries() == len(expected_windows)
+        windows = []
+        for n in range(len(expected_windows)):
+            workspace = split_group.getItem(n)
+            sample_logs = SampleLogs(workspace)
+            start, end = sample_logs.slice_start.value, sample_logs.slice_end.value
+            assert sample_logs["slice_start"].units == "seconds"
+            assert sample_logs["slice_end"].units == "seconds"
+            windows.append((start, end))
+
+            # pulse times, in seconds from the run start, of all events of the slice
+            run_start = np.datetime64(workspace.run().startTime().to_datetime64())
+            pulse_times = np.concatenate(
+                [workspace.getSpectrum(i).getPulseTimesAsNumpy() for i in range(workspace.getNumberHistograms())]
+            )
+            seconds = (pulse_times - run_start) / np.timedelta64(1, "s")
+            assert seconds.min() >= time_offset - tolerance  # no event before timeSliceOffset is kept
+            phase = np.mod(seconds - time_offset, time_period)
+            # distance of the phase from the start of the window, measured circularly
+            after_start = np.mod(phase - start, time_period)
+            assert np.all((after_start < end - start) | (after_start > time_period - tolerance))
+        assert np.allclose(sorted(windows), expected_windows, atol=1e-6)
+    finally:
+        for name in set(mtd.getObjectNames()) - existing_workspaces:
+            if mtd.doesExist(name):
+                mtd.remove(name)

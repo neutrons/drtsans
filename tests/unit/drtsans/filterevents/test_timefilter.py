@@ -355,7 +355,7 @@ def _periodic_comment(lower: float, upper: float) -> str:
         # period not a multiple of the interval: the last window is limited to the period
         (3.0, 8.0, [(-0.5, 0.5), (0.5, 1.5), (1.5, 2.5)], [(0.0, 3.0), (3.0, 6.0), (6.0, 8.0)]),
         (2.0, 4.0, [(-0.5, 0.5), (0.5, 1.5)], [(0.0, 2.0), (2.0, 4.0)]),
-        # bins aligned to the integers give the same windows as centred bins
+        # GenerateEventsFilter centres its bins today; this guards against a change of its default LogBoundary
         (5.0, 60.0, [(0.0, 1.0), (1.0, 2.0)], [(0.0, 5.0), (5.0, 10.0)]),
     ],
     ids=["centred bins", "last window limited to the period", "interval 2 period 4", "edge-aligned bins"],

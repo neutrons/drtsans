@@ -474,10 +474,6 @@ def test_time_slice_partition_with_load_time_cutoffs(datarepo_dir):
                 mtd.remove(name)
 
 
-if __name__ == "__main__":
-    pytest.main([__file__])
-
-
 @pytest.mark.datarepo
 @pytest.mark.parametrize(
     "time_interval, time_period, time_offset, expected_windows",
@@ -492,9 +488,9 @@ def test_periodic_time_slice_windows(datarepo_dir, time_interval, time_period, t
     # Arrange: 300 s GPSANS run
     filename = os.path.join(datarepo_dir.gpsans, "CG2_9166.nxs.h5")
     existing_workspaces = set(mtd.getObjectNames())
-    # FilterEvents places an event by its pulse time plus its time of flight, so an event can be recorded up to one
-    # pulse period before the start of its window
-    tolerance = 1.0 / 60.0
+    # FilterEvents is called with FilterByPulseTime=True, so the events are assigned by pulse time alone, and the
+    # tolerance only absorbs the rounding of the times
+    tolerance = 1e-6
 
     try:
         # Act
@@ -535,3 +531,7 @@ def test_periodic_time_slice_windows(datarepo_dir, time_interval, time_period, t
         for name in set(mtd.getObjectNames()) - existing_workspaces:
             if mtd.doesExist(name):
                 mtd.remove(name)
+
+
+if __name__ == "__main__":
+    pytest.main([__file__])

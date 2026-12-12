@@ -38,6 +38,53 @@ def test_monitor_counts():
     os.remove(filename)
 
 
+def _write_monitor_file(filename, with_events=True):
+    """HDF5 file with 6 monitor pulses at 0, 1, ..., 5 s from the run start, holding 1, 2, ..., 6 events."""
+    start_time = "2020-01-01T00:00:00.000000000-05:00"
+    with h5py.File(filename, "w") as handle:
+        handle.create_dataset("entry/start_time", data=[start_time.encode()])
+        monitor = handle.create_group("entry/monitor1")
+        monitor.create_dataset("total_counts", data=[21], dtype="i")
+        if with_events:
+            pulses = monitor.create_dataset("event_time_zero", data=np.arange(6, dtype=float))
+            pulses.attrs["offset"] = start_time.encode()
+            monitor.create_dataset("event_index", data=np.cumsum([0, 1, 2, 3, 4, 5]), dtype="u8")
+            monitor.create_dataset("event_time_offset", data=np.zeros(21))
+
+
+@pytest.mark.parametrize(
+    "start, stop, expected",
+    [
+        (None, None, 21),  # no cutoffs: the total
+        (2.0, None, 18),  # pulses at 2, 3, 4, 5 s
+        (None, 3.0, 6),  # pulses at 0, 1, 2 s
+        (1.0, 4.0, 9),  # pulses at 1, 2, 3 s; the pulse at 4 s is dropped
+        (1.5, 2.5, 3),  # pulse at 2 s
+        (2.5, 2.9, 0),  # no pulse inside the window
+    ],
+)
+def test_monitor_counts_with_cutoffs(tmp_path, start, stop, expected):
+    # Arrange
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename)
+    # Act
+    counts = __monitor_counts(filename, filter_by_time_start=start, filter_by_time_stop=stop)
+    # Assert
+    assert counts == expected
+
+
+def test_monitor_counts_without_events(tmp_path):
+    # Arrange: the file has the total only, so the cutoffs cannot be applied
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename, with_events=False)
+    # Act
+    with mock.patch("drtsans.load.logger") as mock_logger:
+        counts = __monitor_counts(filename, filter_by_time_start=1.0)
+    # Assert
+    assert counts == 21
+    mock_logger.warning.assert_called_once()
+
+
 @pytest.mark.parametrize(
     "ID, time_interval, duration_log",
     [

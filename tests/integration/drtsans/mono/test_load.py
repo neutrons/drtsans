@@ -305,6 +305,29 @@ def test_load_biosans_overwrite_sdd(datarepo_dir, clean_workspace):
 
 
 @pytest.mark.datarepo
+@pytest.mark.parametrize(
+    "cutoffs, expected_monitor",
+    [
+        ({"FilterByTimeStart": 40.0, "FilterByTimeStop": 100.0}, 487896),
+        ({"FilterByTimeStart": 40.0}, 2107734),
+        ({"FilterByTimeStop": 100.0}, 811514),
+    ],
+)
+def test_monitor_log_with_load_time_cutoffs(datarepo_dir, cutoffs, expected_monitor, clean_workspace):
+    """The monitor log of an unsliced run counts only the monitor events of the pulses inside the cutoffs."""
+    # Arrange
+    filename = os.path.join(datarepo_dir.gpsans, "CG2_9166.nxs.h5")
+    output_workspace = "monitor_log_cutoffs"
+    clean_workspace(output_workspace)
+
+    # Act
+    ws = load_events(filename, output_workspace=output_workspace, **cutoffs)
+
+    # Assert
+    assert SampleLogs(ws).monitor.value == expected_monitor
+
+
+@pytest.mark.datarepo
 def test_time_slice_metadata_with_load_time_cutoffs(datarepo_dir):
     """Slices emptied by FilterByTimeStart/FilterByTimeStop are deleted; the remaining slices keep their windows."""
     # Arrange: 300 s GPSANS run. Slices every 15 s from 5 s; only events between 40 s and 100 s are loaded,

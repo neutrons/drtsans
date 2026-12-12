@@ -282,7 +282,9 @@ Each slice receives the following sample logs:
      - Time slicing: start and end of the slice's window, in seconds from the run start. This is the full
        window even when the slice is only partly filled, and the final slice may end slightly after the run end
        (see `The final slice`_).
-       Periodic slicing: start and end of the window, in seconds from the start of each period. Log slicing: lower and upper
+       Periodic slicing: start and end of the window, in seconds from the start of each period; when
+       ``timeSlicePeriod`` is not a multiple of ``timeSliceInterval``, the last window of a period ends at
+       ``timeSlicePeriod``. Log slicing: lower and upper
        values of the sample log, in the log's units.
    * - ``slice_interval``
      - Time slicing: the length of the slice, in seconds; it differs between slices for a list of slice lengths

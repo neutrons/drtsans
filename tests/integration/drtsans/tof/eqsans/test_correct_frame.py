@@ -110,6 +110,25 @@ def test_smash_monitor_spikes(datarepo_dir):
 
 
 @pytest.mark.datarepo
+@pytest.mark.parametrize(
+    "cutoffs, expected_events",
+    [
+        ({}, 4683437),
+        ({"filter_by_time_start": 50.0, "filter_by_time_stop": 150.0}, 2264333),
+    ],
+)
+def test_load_events_monitor_with_load_time_cutoffs(datarepo_dir, temp_workspace_name, cutoffs, expected_events):
+    """Only the monitor events of the pulses inside the cutoffs, in seconds from the run start, are kept."""
+    # Arrange and Act
+    w = load_events_monitor(
+        "EQSANS_88565.nxs.h5", data_dir=datarepo_dir.eqsans, output_workspace=temp_workspace_name(), **cutoffs
+    )
+    # Assert
+    assert w.getSpectrum(0).getNumberEvents() == expected_events  # events of monitor1
+    DeleteWorkspace(w)
+
+
+@pytest.mark.datarepo
 def test_correct_monitor_frame(datarepo_dir, temp_workspace_name):
     for k, v in trials.items():
         with amend_config(data_dir=datarepo_dir.eqsans):

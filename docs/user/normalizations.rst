@@ -112,3 +112,8 @@ Other normalization methods
 The reduction workflows also normalize measurements by quantities such as
 proton charge or monitor counts. The available method and its configuration are
 beamline-specific. See the relevant reduction guide for those workflow options.
+
+When ``FilterByTimeStart`` or ``FilterByTimeStop`` are given in ``loadOptions``, the duration (in seconds),
+the proton charge and the monitor counts used for normalization cover only the loaded time window. This
+applies to the sample run(s) only; the background, empty-beam and transmission runs are normalized over the
+whole run.

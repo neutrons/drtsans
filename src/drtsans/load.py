@@ -1,6 +1,9 @@
 # standard modules
+from datetime import datetime
+import re
 import h5py
-from typing import List, Union
+import numpy as np
+from typing import List, Optional, Union
 
 # third party modules
 from mantid.dataobjects import Workspace2D
@@ -8,6 +11,7 @@ from mantid.api import AnalysisDataService
 from mantid.kernel import Logger, amend_config
 from mantid.simpleapi import (
     AddSampleLogMultiple,
+    FilterByTime,
     FilterEvents,
     LoadEventNexus,
     LoadEventAsWorkspace2D,
@@ -53,15 +57,54 @@ LOAD_NEXUS_PROCESSED_ARGS = {
 }
 
 
-def __monitor_counts(filename, monitor_name="monitor1"):
-    r"""Get the total number of counts in a single monitor
+def _filter_by_time_options(
+    filter_by_time_start: Optional[float] = None, filter_by_time_stop: Optional[float] = None
+) -> dict:
+    r"""Arguments of :ref:`FilterByTime <algm-FilterByTime-v1>` for the cutoffs given, in seconds from the run start.
+
+    The cutoffs are converted to ``float`` because ``FilterByTime`` reads integers as nanoseconds.
+    """
+    options = {"StartTime": filter_by_time_start, "StopTime": filter_by_time_stop}
+    return {name: float(value) for name, value in options.items() if value is not None}
+
+
+def __iso_seconds_between(start: str, stop: str) -> float:
+    r"""Seconds elapsed from the ISO-8601 time ``start`` to ``stop``, to microsecond resolution."""
+
+    def parse(iso_time: str) -> datetime:
+        # truncate the fractional seconds to microseconds, since datetime.fromisoformat cannot parse nanoseconds
+        head, fraction, zone = re.fullmatch(r"([^.]*)(?:\.(\d+))?(.*)", iso_time).groups()
+        return datetime.fromisoformat(f"{head}.{(fraction or '0')[:6].ljust(6, '0')}{zone}")
+
+    return (parse(stop) - parse(start)).total_seconds()
+
+
+def __monitor_counts(
+    filename: str,
+    monitor_name: str = "monitor1",
+    filter_by_time_start: Optional[float] = None,
+    filter_by_time_stop: Optional[float] = None,
+) -> int:
+    r"""Get the number of counts in a single monitor, optionally restricted to a time window
 
     Parameters
     ----------
     filename: str
         Absolute path to the HDF5 file to be read
     monitor_name: str
-        Name of the monitor to determine the total counts of
+        Name of the monitor to determine the counts of
+    filter_by_time_start: float, None
+        Include only the monitor events of pulses at or after this time, in seconds from the run start
+        (``/entry/start_time``). The window is the half-open interval ``start <= t < stop``, as for the
+        detector events.
+    filter_by_time_stop: float, None
+        Include only the monitor events of pulses before this time, in seconds from the run start.
+
+    Returns
+    -------
+    int
+        Number of monitor events (dimensionless). When neither time cutoff is given, or when the file has no
+        monitor event data to apply them to (a warning is logged), the whole-run total.
 
     Raises
     ------
@@ -80,7 +123,41 @@ def __monitor_counts(filename, monitor_name="monitor1"):
             counts = nxmonitor["total_counts"][0]
         else:
             counts = nxmonitor["event_time_offset"].shape[0]
-    return int(counts)
+
+        if filter_by_time_start is None and filter_by_time_stop is None:
+            return int(counts)
+
+        if (
+            "event_time_zero" not in nxmonitor
+            or "event_index" not in nxmonitor
+            or nxmonitor["event_index"].shape[0] == 0
+        ):
+            logger.warning(
+                f'File "{filename}" has no event data in /entry/{monitor_name}: '
+                "the time cutoffs cannot be applied to the monitor counts"
+            )
+            return int(counts)
+
+        # pulse times in seconds from the run start
+        pulse_times = nxmonitor["event_time_zero"][:]
+        offset = nxmonitor["event_time_zero"].attrs.get("offset")
+        run_start = np.atleast_1d(handle["entry"]["start_time"][()])[0]
+        if offset is not None:
+            offset, run_start = (
+                v.decode() if isinstance(v, bytes) else str(v) for v in (np.atleast_1d(offset)[0], run_start)
+            )
+            if offset != run_start:
+                pulse_times = pulse_times + __iso_seconds_between(run_start, offset)
+        # events of pulse i are in [bounds[i], bounds[i + 1])
+        bounds = np.append(nxmonitor["event_index"][:], nxmonitor["event_time_offset"].shape[0])
+
+    first = 0 if filter_by_time_start is None else np.searchsorted(pulse_times, filter_by_time_start, side="left")
+    last = (
+        len(pulse_times)
+        if filter_by_time_stop is None
+        else np.searchsorted(pulse_times, filter_by_time_stop, side="left")
+    )
+    return int(bounds[last] - bounds[first]) if last > first else 0
 
 
 def load_events(
@@ -141,7 +218,10 @@ def load_events(
         Additional positional arguments for loading algorithm;
         :ref:`LoadEventNexus <algm-LoadEventNexus-v1>`,
         or :ref:`LoadEventAsWorkspace2D <algm-LoadEventAsWorkspace2D-v1>`.
-        May contain filtering options such as ``FilterByTimeStart`` and ``FilterByTimeStop``.
+        May contain filtering options such as ``FilterByTimeStart`` and ``FilterByTimeStop`` (seconds from the
+        run start). For monochromatic instruments they also restrict the ``monitor`` log to the monitor events
+        of the pulses inside the time window, and, when ``LoadMonitors=True``, they are also applied to the
+        ``<output_workspace>_monitors`` workspace.
 
     Returns
     -------
@@ -190,6 +270,12 @@ def load_events(
                 else:
                     LoadEventNexus(Filename=filename, OutputWorkspace=output_workspace, **kwargs)
 
+            # LoadEventNexus applies the time cutoffs to the detector events but not to the monitor events
+            monitor_workspace = output_workspace + "_monitors"
+            filter_options = _filter_by_time_options(kwargs.get("FilterByTimeStart"), kwargs.get("FilterByTimeStop"))
+            if kwargs.get("LoadMonitors") and filter_options and mtd.doesExist(monitor_workspace):
+                FilterByTime(InputWorkspace=monitor_workspace, OutputWorkspace=monitor_workspace, **filter_options)
+
         if isinstance(scale_components, dict):
             for component, scalings in scale_components.items():
                 if isinstance(scalings, list) and len(scalings) == 3:
@@ -221,7 +307,14 @@ def load_events(
         # create new log with the monitor counts if monitor counts exists and the log is not already present
         if "monitor" not in SampleLogs(output_workspace):
             try:
-                SampleLogs(output_workspace).insert("monitor", __monitor_counts(filename))
+                SampleLogs(output_workspace).insert(
+                    "monitor",
+                    __monitor_counts(
+                        filename,
+                        filter_by_time_start=kwargs.get("FilterByTimeStart"),
+                        filter_by_time_stop=kwargs.get("FilterByTimeStop"),
+                    ),
+                )
             except RuntimeError as e:
                 logger.warning(str(e))  # log a warning that monitor info not found in filename
 

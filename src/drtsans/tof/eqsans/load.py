@@ -1,15 +1,16 @@
 # standard imports
 import os
-from typing import List, Union
+from typing import List, Optional, Union
 
 # third-party imports
-from mantid.simpleapi import mtd, LoadNexusMonitors
+from mantid.simpleapi import mtd, FilterByTime, LoadNexusMonitors
 from mantid.kernel import amend_config
 
 # local imports
 from drtsans.beam_finder import center_detector, find_beam_center
 from drtsans.instruments import extract_run_number, instrument_enum_name
 from drtsans.load import (
+    _filter_by_time_options,
     load_events as generic_load_events,
     sum_data,
     load_and_split as generic_load_and_split,
@@ -42,7 +43,13 @@ class IncompatibleRunsError(RuntimeError):
     """Raised when two runs cannot be merged due to incompatibility."""
 
 
-def load_events_monitor(run, data_dir=None, output_workspace=None):
+def load_events_monitor(
+    run,
+    data_dir=None,
+    output_workspace=None,
+    filter_by_time_start: Optional[float] = None,
+    filter_by_time_stop: Optional[float] = None,
+):
     r"""
     Load monitor events with initial corrections for geometry
     and time-of-flight
@@ -56,6 +63,10 @@ def load_events_monitor(run, data_dir=None, output_workspace=None):
     output_workspace: str
         If not specified it will be ``EQSANS_55555_monitors`` determined from
         the supplied value of ``run``
+    filter_by_time_start: float, None
+        Keep only the monitor events from this time, in seconds from the run start.
+    filter_by_time_stop: float, None
+        Keep only the monitor events before this time, in seconds from the run start.
 
     Returns
     -------
@@ -73,6 +84,10 @@ def load_events_monitor(run, data_dir=None, output_workspace=None):
     with amend_config(facility="SNS", instrument="EQSANS", data_dir=data_dir):
         LoadNexusMonitors(Filename=str(run), LoadOnly="Events", OutputWorkspace=output_workspace)
 
+    filter_options = _filter_by_time_options(filter_by_time_start, filter_by_time_stop)
+    if filter_options:
+        FilterByTime(InputWorkspace=output_workspace, OutputWorkspace=output_workspace, **filter_options)
+
     smd = source_monitor_distance(output_workspace, unit="mm")
     SampleLogs(output_workspace).insert("source-monitor-distance", smd, unit="mm")
 
@@ -84,7 +99,13 @@ def load_events_monitor(run, data_dir=None, output_workspace=None):
     return mtd[output_workspace]
 
 
-def prepare_monitors(data, bin_width=0.1, output_workspace=None):
+def prepare_monitors(
+    data,
+    bin_width=0.1,
+    output_workspace=None,
+    filter_by_time_start: Optional[float] = None,
+    filter_by_time_stop: Optional[float] = None,
+):
     r"""
     Loads monitor counts, correct TOF, and transforms to wavelength.
 
@@ -97,12 +118,21 @@ def prepare_monitors(data, bin_width=0.1, output_workspace=None):
     output_workspace: str
         Name of the output workspace. If None, then it will be
         ``EQSANS_XXXXX_monitors`` with number XXXXX determined from ``data``.
+    filter_by_time_start: float, None
+        Keep only the monitor events from this time, in seconds from the run start.
+    filter_by_time_stop: float, None
+        Keep only the monitor events before this time, in seconds from the run start.
 
     Returns
     -------
     ~mantid.api.MatrixWorkspace
     """
-    w = load_events_monitor(data, output_workspace=output_workspace)
+    w = load_events_monitor(
+        data,
+        output_workspace=output_workspace,
+        filter_by_time_start=filter_by_time_start,
+        filter_by_time_stop=filter_by_time_stop,
+    )
     w = smash_monitor_spikes(w)
     w, bands = transform_to_wavelength(w, bin_width=bin_width)
     w = set_init_uncertainties(w)
@@ -301,7 +331,8 @@ def load_events_and_histogram(
         Additional mask to be applied. If `list`, it is a list of
         detector ID's.
     monitors: boolean
-        Option to load the monitors as well as the data, if False monitor will be None
+        Option to load the monitors as well as the data, if False monitor will be None. The load options
+        ``FilterByTimeStart`` and ``FilterByTimeStop`` also restrict the monitor events.
     keep_events: bool
         The final histogram will be an EventsWorkspace if True.
     sample_bands: bands or None
@@ -337,7 +368,13 @@ def load_events_and_histogram(
     # if only one run just load and transform to wavelength and return workspace
     if len(run) == 1:
         if monitors:
-            ws_monitors = prepare_monitors(run[0], bin_width, monitor_workspace)
+            ws_monitors = prepare_monitors(
+                run[0],
+                bin_width,
+                monitor_workspace,
+                filter_by_time_start=kwargs.get("FilterByTimeStart"),
+                filter_by_time_stop=kwargs.get("FilterByTimeStop"),
+            )
         else:
             ws_monitors = None
 
@@ -402,7 +439,13 @@ def load_events_and_histogram(
             temp_workspace_name = "__tmp_ws_{}".format(n)
             temp_monitors_workspace_name = temp_workspace_name + "_monitors"
             if monitors:
-                prepare_monitors(r, bin_width, temp_monitors_workspace_name)
+                prepare_monitors(
+                    r,
+                    bin_width,
+                    temp_monitors_workspace_name,
+                    filter_by_time_start=kwargs.get("FilterByTimeStart"),
+                    filter_by_time_stop=kwargs.get("FilterByTimeStop"),
+                )
 
             load_events(
                 run=r,

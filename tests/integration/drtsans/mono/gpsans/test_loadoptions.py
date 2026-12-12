@@ -2,6 +2,7 @@
 
 import pytest
 from mantid.simpleapi import SumSpectra
+from drtsans.samplelogs import SampleLogs
 from drtsans.mono.gpsans import load_all_files, reduction_parameters
 
 
@@ -41,8 +42,7 @@ def test_load_with_time_filtering(datarepo_dir):
     # Verify we have events loaded
     event_count = ws_summed.mutableY(0)[0]
     assert event_count > 0, "Should have some events in the filtered range"
-    # Note: Actual event count verification would require knowing the exact count
-    # for this specific run with the given time filter parameters
+    assert SampleLogs(ws).monitor.value == 404607  # monitor events of the pulses in 0-50 s
 
 
 @pytest.mark.datarepo
@@ -71,6 +71,7 @@ def test_load_without_time_filtering_baseline(datarepo_dir):
     ws = loaded.sample[0]
     assert ws is not None
     assert ws.getNumberHistograms() > 0
+    assert SampleLogs(ws).monitor.value == 2431352  # whole-run monitor counts
 
 
 @pytest.mark.datarepo
@@ -98,3 +99,4 @@ def test_load_with_partial_time_range(datarepo_dir):
     ws = loaded.sample[0]
     assert ws is not None
     assert ws.getNumberHistograms() > 0
+    assert SampleLogs(ws).monitor.value == 242572  # monitor events of the pulses before 30 s

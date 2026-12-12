@@ -12,7 +12,7 @@ import numpy as np
 from numpy.testing import assert_array_almost_equal
 
 # package imports
-from drtsans.load import __monitor_counts, load_events
+from drtsans.load import __monitor_counts, _filter_by_time_options, load_events
 from drtsans.samplelogs import SampleLogs, periodic_index_log
 
 
@@ -203,3 +203,18 @@ class TestLoadEvents:
 
 if __name__ == "__main__":
     pytest.main([__file__])
+
+
+@pytest.mark.parametrize(
+    "start, stop, expected",
+    [
+        (None, None, {}),
+        (40, 100, {"StartTime": 40.0, "StopTime": 100.0}),
+        (None, 100, {"StopTime": 100.0}),
+        (40.5, None, {"StartTime": 40.5}),
+    ],
+)
+def test_filter_by_time_options(start, stop, expected):
+    options = _filter_by_time_options(start, stop)
+    assert options == expected
+    assert all(isinstance(value, float) for value in options.values())  # integers would be read as nanoseconds

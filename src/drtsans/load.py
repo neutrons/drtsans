@@ -11,6 +11,7 @@ from mantid.api import AnalysisDataService
 from mantid.kernel import Logger, amend_config
 from mantid.simpleapi import (
     AddSampleLogMultiple,
+    FilterByTime,
     FilterEvents,
     LoadEventNexus,
     LoadEventAsWorkspace2D,
@@ -54,6 +55,17 @@ LOAD_NEXUS_PROCESSED_ARGS = {
     "LoadHistory",
     "FastMultiPeriod",
 }
+
+
+def _filter_by_time_options(
+    filter_by_time_start: Optional[float] = None, filter_by_time_stop: Optional[float] = None
+) -> dict:
+    r"""Arguments of :ref:`FilterByTime <algm-FilterByTime-v1>` for the cutoffs given, in seconds from the run start.
+
+    The cutoffs are converted to ``float`` because ``FilterByTime`` reads integers as nanoseconds.
+    """
+    options = {"StartTime": filter_by_time_start, "StopTime": filter_by_time_stop}
+    return {name: float(value) for name, value in options.items() if value is not None}
 
 
 def __iso_seconds_between(start: str, stop: str) -> float:
@@ -208,7 +220,8 @@ def load_events(
         or :ref:`LoadEventAsWorkspace2D <algm-LoadEventAsWorkspace2D-v1>`.
         May contain filtering options such as ``FilterByTimeStart`` and ``FilterByTimeStop`` (seconds from the
         run start). For monochromatic instruments they also restrict the ``monitor`` log to the monitor events
-        of the pulses inside the time window.
+        of the pulses inside the time window, and, when ``LoadMonitors=True``, they are also applied to the
+        ``<output_workspace>_monitors`` workspace.
 
     Returns
     -------
@@ -256,6 +269,12 @@ def load_events(
                         LoadNexusProcessed(Filename=filename, OutputWorkspace=output_workspace, **load_kwargs)
                 else:
                     LoadEventNexus(Filename=filename, OutputWorkspace=output_workspace, **kwargs)
+
+            # LoadEventNexus applies the time cutoffs to the detector events but not to the monitor events
+            monitor_workspace = output_workspace + "_monitors"
+            filter_options = _filter_by_time_options(kwargs.get("FilterByTimeStart"), kwargs.get("FilterByTimeStop"))
+            if kwargs.get("LoadMonitors") and filter_options and mtd.doesExist(monitor_workspace):
+                FilterByTime(InputWorkspace=monitor_workspace, OutputWorkspace=monitor_workspace, **filter_options)
 
         if isinstance(scale_components, dict):
             for component, scalings in scale_components.items():

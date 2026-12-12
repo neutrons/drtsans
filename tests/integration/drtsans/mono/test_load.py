@@ -356,9 +356,12 @@ def test_time_slice_metadata_with_load_time_cutoffs(datarepo_dir):
         kept |= set(split_group.getNames()) | set(monitor_group.getNames())
         created = set(mtd.getObjectNames()) - existing_workspaces
         assert {name for name in created if name.startswith("time_slice_metadata_cutoffs")} == kept
+        # monitor events of the pulses inside both the slice window and the cutoffs; the slice 35-50 s counts 40-50 s
+        expected_monitor = [80989, 121130, 122522, 122415, 40840]
         for n, expected_start in enumerate([35.0, 50.0, 65.0, 80.0, 95.0]):
             slice_workspace = split_group.getItem(n)
             sample_logs = SampleLogs(slice_workspace)
+            assert sample_logs.monitor.value == expected_monitor[n]
             assert sample_logs.slice_start.value == pytest.approx(expected_start)
             assert sample_logs.slice_end.value == pytest.approx(expected_start + 15.0)
             # the first pulse of the slice lies inside its recorded window
@@ -489,6 +492,8 @@ def test_time_slice_partition_with_load_time_cutoffs(datarepo_dir):
             assert sample_logs.slice_start.value == pytest.approx(start)
             assert sample_logs.slice_end.value == pytest.approx(end)
             assert sample_logs.slice_interval.value == pytest.approx(30.0)
+        # the monitor counts of the kept slices cover only the monitor events inside the cutoffs
+        assert [SampleLogs(split_group.getItem(n)).monitor.value for n in range(3)] == [80989, 243652, 163255]
         # the kept slices hold every loaded event
         assert sum(split_group.getItem(n).getNumberEvents() for n in range(3)) == cut_events
     finally:

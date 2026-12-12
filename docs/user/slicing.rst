@@ -172,7 +172,7 @@ Example 5: Time slicing and event filtering during loading
 
 The time slicing parameters are applied relative to the whole data from the beginning to the end of
 the run, independent of any event filtering during loading (i.e. using the parameter
-``"loadOptions"``).
+``"loadOptions"``). The load-time cutoffs also apply to the monitor data.
 
 This example shows EQSANS (SNS time-of-flight instrument) configuration:
 
@@ -199,7 +199,9 @@ Event Filtering for BIOSANS and GPSANS
 
 BIOSANS and GPSANS (HFIR monochromatic instruments) also support event filtering using
 ``loadOptions``. The same ``FilterByTimeStart`` and ``FilterByTimeStop`` parameters can be used
-to filter events before reduction.
+to filter events before reduction. The cutoffs apply to the detector events and to the monitor counts,
+with or without time slicing, so that the monitor normalization uses the monitor counts of the loaded time
+window.
 
 Example for BIOSANS or GPSANS:
 
@@ -223,7 +225,7 @@ outside the cutoffs hold no events; see `Empty and partially filled slices`_.
    to the start of the run. When the run is split (time slicing, log slicing, or polarization on GPSANS), these
    options are passed to ``LoadEventNexus`` for all instruments. When the run is not split, they are passed
    to ``LoadEventAsWorkspace2D`` for HFIR instruments (BIOSANS and GPSANS) and to ``LoadEventNexus`` for
-   EQSANS.
+   EQSANS. The monitor events are cut to the same time window as the detector events.
 
 Empty and partially filled slices
 +++++++++++++++++++++++++++++++++
@@ -239,7 +241,8 @@ on EQSANS when its neutron flux is zero. The suffixes are not renumbered, so the
 gap in their suffixes where a slice was skipped.
 
 A slice that straddles a cutoff keeps only part of its window. Its ``duration`` and ``proton_charge``
-sample logs cover only the time it actually holds, so the normalization uses its actual exposure.
+sample logs and its monitor counts cover only the time it actually holds, so the normalization uses its
+actual exposure.
 
 In the example below, a 60 s run is sliced every 10 s and only the events after 25 s are loaded. The windows
 0-10 s and 10-20 s are dropped. The window 20-30 s, which holds the events from 25 s to 30 s, is written

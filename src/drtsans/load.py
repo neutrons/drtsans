@@ -7,7 +7,7 @@ from typing import List, Optional, Union
 
 # third party modules
 from mantid.dataobjects import Workspace2D
-from mantid.api import AnalysisDataService
+from mantid.api import AnalysisDataService, IEventWorkspace
 from mantid.kernel import Logger, amend_config
 from mantid.simpleapi import (
     AddSampleLogMultiple,
@@ -63,20 +63,78 @@ def _filter_by_time_options(
     r"""Arguments of :ref:`FilterByTime <algm-FilterByTime-v1>` for the cutoffs given, in seconds from the run start.
 
     The cutoffs are converted to ``float`` because ``FilterByTime`` reads integers as nanoseconds.
+
+    Raises
+    ------
+    ValueError
+        The stop cutoff is not positive, or is not greater than the start cutoff. Mantid takes a stop time of zero
+        as the end of the run, so such a window would otherwise be handled differently by the detector events, the
+        monitor events and the monitor counts.
     """
     options = {"StartTime": filter_by_time_start, "StopTime": filter_by_time_stop}
-    return {name: float(value) for name, value in options.items() if value is not None}
+    options = {name: float(value) for name, value in options.items() if value is not None}
+    if "StopTime" in options:
+        if options["StopTime"] <= 0.0:
+            raise ValueError(f"FilterByTimeStop must be positive, but it is {options['StopTime']} s")
+        if "StartTime" in options and options["StopTime"] <= options["StartTime"]:
+            raise ValueError(
+                f"FilterByTimeStop ({options['StopTime']} s) must be greater than "
+                f"FilterByTimeStart ({options['StartTime']} s)"
+            )
+    return options
+
+
+def _filter_monitor_workspace_by_time(
+    monitor_workspace: str, filter_by_time_start: Optional[float] = None, filter_by_time_stop: Optional[float] = None
+) -> None:
+    r"""Restrict the events of a monitor workspace to the load-time cutoffs, in place.
+
+    Nothing is done when no cutoff is given or the workspace does not exist. A workspace that is not an event
+    workspace, such as a histogram monitor workspace loaded with ``MonitorsLoadOnly="Histogram"``, cannot be
+    filtered by time: a warning is logged and the workspace is left unchanged.
+
+    Parameters
+    ----------
+    monitor_workspace: str
+        Name of the monitor workspace
+    filter_by_time_start: float, None
+        Start of the time window, in seconds from the run start
+    filter_by_time_stop: float, None
+        End of the time window, in seconds from the run start
+    """
+    filter_options = _filter_by_time_options(filter_by_time_start, filter_by_time_stop)
+    if not filter_options or not mtd.doesExist(monitor_workspace):
+        return
+    if not isinstance(mtd[monitor_workspace], IEventWorkspace):
+        logger.warning(
+            f'Monitor workspace "{monitor_workspace}" is not an event workspace: '
+            "the time cutoffs cannot be applied to the monitor counts"
+        )
+        return
+    FilterByTime(InputWorkspace=monitor_workspace, OutputWorkspace=monitor_workspace, **filter_options)
 
 
 def __iso_seconds_between(start: str, stop: str) -> float:
-    r"""Seconds elapsed from the ISO-8601 time ``start`` to ``stop``, to microsecond resolution."""
+    r"""Seconds elapsed from the ISO-8601 time ``start`` to ``stop``, to microsecond resolution.
+
+    Raises
+    ------
+    ValueError
+        A time is not in the ISO-8601 format, or only one of the two times has a time zone
+    """
 
     def parse(iso_time: str) -> datetime:
         # truncate the fractional seconds to microseconds, since datetime.fromisoformat cannot parse nanoseconds
-        head, fraction, zone = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(.*)", iso_time).groups()
+        matched = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(.*)", iso_time)
+        if matched is None:
+            raise ValueError(f'"{iso_time}" is not an ISO-8601 date and time')
+        head, fraction, zone = matched.groups()
         return datetime.fromisoformat(f"{head}.{(fraction or '0')[:6].ljust(6, '0')}{zone}")
 
-    return (parse(stop) - parse(start)).total_seconds()
+    start_time, stop_time = parse(start), parse(stop)
+    if (start_time.tzinfo is None) != (stop_time.tzinfo is None):
+        raise ValueError(f'Only one of "{start}" and "{stop}" has a time zone')
+    return (stop_time - start_time).total_seconds()
 
 
 def __monitor_counts(
@@ -105,6 +163,11 @@ def __monitor_counts(
     int
         Number of monitor events (dimensionless). When neither time cutoff is given, or when the file has no
         monitor event data to apply them to (a warning is logged), the whole-run total.
+
+        With a time cutoff, the result is the number of monitor events stored for the pulses inside the window,
+        not the ``total_counts`` value of the file. The two agree when ``total_counts`` equals the number of
+        stored events, but a cutoff that covers the whole run, such as ``filter_by_time_start=0``, would give a
+        different count than no cutoff if they differ.
 
     Raises
     ------
@@ -147,7 +210,14 @@ def __monitor_counts(
                 v.decode() if isinstance(v, bytes) else str(v) for v in (np.atleast_1d(offset)[0], run_start)
             )
             if offset != run_start:
-                pulse_times = pulse_times + __iso_seconds_between(run_start, offset)
+                try:
+                    pulse_times = pulse_times + __iso_seconds_between(run_start, offset)
+                except ValueError as e:
+                    logger.warning(
+                        f'Cannot relate the pulse times of /entry/{monitor_name} in file "{filename}" '
+                        f"to the run start ({e}): the time cutoffs cannot be applied to the monitor counts"
+                    )
+                    return int(counts)
         # events of pulse i are in [bounds[i], bounds[i + 1])
         bounds = np.append(nxmonitor["event_index"][:], nxmonitor["event_time_offset"].shape[0])
 
@@ -224,12 +294,18 @@ def load_events(
         May contain filtering options such as ``FilterByTimeStart`` and ``FilterByTimeStop`` (seconds from the
         run start). For monochromatic instruments they also restrict the ``monitor`` log to the monitor events
         of the pulses inside the time window, and, when ``LoadMonitors=True``, they are also applied to the
-        ``<output_workspace>_monitors`` workspace.
+        ``<output_workspace>_monitors`` workspace. ``FilterByTimeStop`` must be positive and greater than
+        ``FilterByTimeStart``.
 
     Returns
     -------
     ~mantid.api.IEventWorkspace
         Reference to the events workspace
+
+    Raises
+    ------
+    ValueError
+        ``FilterByTimeStop`` is not positive, or is not greater than ``FilterByTimeStart``
     """
     instrument_unique_name = instrument_enum_name(run)  # determine which SANS instrument
     run_number = extract_run_number(run) if isinstance(run, str) else ""
@@ -238,6 +314,9 @@ def load_events(
     # create default name for output workspace
     if (output_workspace is None) or (not output_workspace) or (output_workspace == "None"):
         output_workspace = "{}_{}{}".format(instrument_unique_name, run_number, output_suffix)
+
+    # reject invalid time cutoffs before loading any data
+    _filter_by_time_options(kwargs.get("FilterByTimeStart"), kwargs.get("FilterByTimeStop"))
 
     # determine if this is a monochromatic measurement
     is_mono = not is_time_of_flight(instrument_unique_name)
@@ -274,10 +353,10 @@ def load_events(
                     LoadEventNexus(Filename=filename, OutputWorkspace=output_workspace, **kwargs)
 
             # LoadEventNexus applies the time cutoffs to the detector events but not to the monitor events
-            monitor_workspace = output_workspace + "_monitors"
-            filter_options = _filter_by_time_options(kwargs.get("FilterByTimeStart"), kwargs.get("FilterByTimeStop"))
-            if kwargs.get("LoadMonitors") and filter_options and mtd.doesExist(monitor_workspace):
-                FilterByTime(InputWorkspace=monitor_workspace, OutputWorkspace=monitor_workspace, **filter_options)
+            if kwargs.get("LoadMonitors"):
+                _filter_monitor_workspace_by_time(
+                    output_workspace + "_monitors", kwargs.get("FilterByTimeStart"), kwargs.get("FilterByTimeStop")
+                )
 
         if isinstance(scale_components, dict):
             for component, scalings in scale_components.items():

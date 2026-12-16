@@ -116,4 +116,5 @@ beamline-specific. See the relevant reduction guide for those workflow options.
 When ``FilterByTimeStart`` or ``FilterByTimeStop`` are given in ``loadOptions``, the duration (in seconds),
 the proton charge and the monitor counts used for normalization cover only the loaded time window. This
 applies to the sample run(s) only; the background, empty-beam and transmission runs are normalized over the
-whole run.
+whole run, unless a run has the same run number as the sample. In that case the loaded sample workspace is
+reused, with its time-cut events and normalization quantities.

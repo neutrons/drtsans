@@ -7,12 +7,12 @@ from unittest import mock
 
 # third party imports
 from mantid.kernel import FloatTimeSeriesProperty
-from mantid.simpleapi import CreateWorkspace, LoadEmptyInstrument, mtd
+from mantid.simpleapi import CreateSampleWorkspace, CreateWorkspace, DeleteWorkspace, LoadEmptyInstrument, mtd
 import numpy as np
 from numpy.testing import assert_array_almost_equal
 
 # package imports
-from drtsans.load import __monitor_counts, _filter_by_time_options, load_events
+from drtsans.load import __monitor_counts, _filter_by_time_options, _filter_monitor_workspace_by_time, load_events
 from drtsans.samplelogs import SampleLogs, periodic_index_log
 
 
@@ -101,6 +101,59 @@ def test_monitor_counts_pulse_times_relative_to_run_start(tmp_path, start_time, 
     counts = __monitor_counts(filename, filter_by_time_start=3.0, filter_by_time_stop=5.0)
     # Assert
     assert counts == 5
+
+
+@pytest.mark.parametrize(
+    "start_time, offset",
+    [
+        ("2020-01-01T00:00:00", "2020-01-01T00:00:02Z"),  # only the pulse time offset has a time zone
+        ("2020-01-01T00:00:00Z", "2020-01-01T00:00:02"),  # only the run start has a time zone
+        ("2020-01-01T00:00:00Z", "not a time"),  # not an ISO-8601 time
+    ],
+)
+def test_monitor_counts_unrelated_time_stamps(tmp_path, start_time, offset):
+    # Arrange: the pulse times cannot be related to the run start
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename, start_time=start_time, offset=offset)
+    # Act
+    counts = __monitor_counts(filename, filter_by_time_start=3.0, filter_by_time_stop=5.0)
+    # Assert: the whole-run total is returned instead of raising
+    assert counts == 21
+
+
+def test_filter_monitor_workspace_by_time_event_workspace():
+    # Arrange
+    CreateSampleWorkspace(WorkspaceType="Event", NumBanks=1, BankPixelWidth=1, OutputWorkspace="monitors_event")
+    # Act
+    with mock.patch("drtsans.load.FilterByTime") as mock_filter:
+        _filter_monitor_workspace_by_time("monitors_event", 40, None)
+    # Assert: the cutoff is given as a float, in seconds
+    mock_filter.assert_called_once_with(
+        InputWorkspace="monitors_event", OutputWorkspace="monitors_event", StartTime=40.0
+    )
+    DeleteWorkspace("monitors_event")
+
+
+def test_filter_monitor_workspace_by_time_histogram_workspace():
+    # Arrange: a histogram monitor workspace cannot be filtered by time
+    CreateWorkspace(DataX=[0.0, 1.0], DataY=[1.0], OutputWorkspace="monitors_histogram")
+    # Act
+    with mock.patch("drtsans.load.FilterByTime") as mock_filter, mock.patch("drtsans.load.logger") as mock_logger:
+        _filter_monitor_workspace_by_time("monitors_histogram", 40.0, 100.0)
+    # Assert: the workspace is left unchanged and a warning is logged
+    mock_filter.assert_not_called()
+    mock_logger.warning.assert_called_once()
+    DeleteWorkspace("monitors_histogram")
+
+
+def test_filter_monitor_workspace_by_time_without_cutoffs_or_workspace():
+    # Act and Assert: nothing is done without cutoffs, or when the workspace does not exist
+    with mock.patch("drtsans.load.FilterByTime") as mock_filter:
+        _filter_monitor_workspace_by_time("monitors_missing", 40.0, 100.0)
+        CreateSampleWorkspace(WorkspaceType="Event", NumBanks=1, BankPixelWidth=1, OutputWorkspace="monitors_event")
+        _filter_monitor_workspace_by_time("monitors_event")
+    mock_filter.assert_not_called()
+    DeleteWorkspace("monitors_event")
 
 
 def test_monitor_counts_with_numeric_string_cutoffs(tmp_path):
@@ -251,10 +304,6 @@ class TestLoadEvents:
                     assert_array_almost_equal(compInfo.scaleFactor(int(detector_id)), scalings["detector1"])
 
 
-if __name__ == "__main__":
-    pytest.main([__file__])
-
-
 @pytest.mark.parametrize(
     "start, stop, expected",
     [
@@ -268,3 +317,32 @@ def test_filter_by_time_options(start, stop, expected):
     options = _filter_by_time_options(start, stop)
     assert options == expected
     assert all(isinstance(value, float) for value in options.values())  # integers would be read as nanoseconds
+
+
+@pytest.mark.parametrize(
+    "start, stop",
+    [
+        (None, 0),  # Mantid takes a stop time of zero as the end of the run
+        (None, -5.0),
+        (None, "0"),
+        (40.0, 40.0),
+        (40.0, 10.0),
+        ("40", "10"),
+    ],
+)
+def test_filter_by_time_options_invalid_stop(start, stop):
+    # Act and Assert: a stop that is not positive, or not greater than the start, is rejected
+    with pytest.raises(ValueError, match="FilterByTimeStop"):
+        _filter_by_time_options(start, stop)
+
+
+def test_load_events_rejects_invalid_time_cutoffs():
+    # Act and Assert: the cutoffs are validated before any data is loaded
+    with mock.patch("drtsans.load.LoadEventAsWorkspace2D") as mock_load:
+        with pytest.raises(ValueError, match="FilterByTimeStop"):
+            load_events(run="CG2_9166", FilterByTimeStart=40.0, FilterByTimeStop=0.0)
+    mock_load.assert_not_called()
+
+
+if __name__ == "__main__":
+    pytest.main([__file__])

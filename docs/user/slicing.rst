@@ -172,7 +172,7 @@ Example 5: Time slicing and event filtering during loading
 
 The time slicing parameters are applied relative to the whole data from the beginning to the end of
 the run, independent of any event filtering during loading (i.e. using the parameter
-``"loadOptions"``). The load-time cutoffs also apply to the monitor data.
+``"loadOptions"``).
 
 This example shows EQSANS (SNS time-of-flight instrument) configuration:
 

@@ -38,16 +38,22 @@ def test_monitor_counts():
     os.remove(filename)
 
 
-def _write_monitor_file(filename, with_events=True):
-    """HDF5 file with 6 monitor pulses at 0, 1, ..., 5 s from the run start, holding 1, 2, ..., 6 events."""
-    start_time = "2020-01-01T00:00:00.000000000-05:00"
+def _write_monitor_file(
+    filename, with_events=True, start_time="2020-01-01T00:00:00.000000000-05:00", offset=None, with_offset=True
+):
+    """HDF5 file with 6 monitor pulses at 0, 1, ..., 5 s from the ``offset`` time, holding 1, 2, ..., 6 events.
+
+    The ``offset`` attribute of the pulse times is ``start_time`` unless ``offset`` is given, and it is
+    omitted when ``with_offset`` is False.
+    """
     with h5py.File(filename, "w") as handle:
         handle.create_dataset("entry/start_time", data=[start_time.encode()])
         monitor = handle.create_group("entry/monitor1")
         monitor.create_dataset("total_counts", data=[21], dtype="i")
         if with_events:
             pulses = monitor.create_dataset("event_time_zero", data=np.arange(6, dtype=float))
-            pulses.attrs["offset"] = start_time.encode()
+            if with_offset:
+                pulses.attrs["offset"] = (offset or start_time).encode()
             monitor.create_dataset("event_index", data=np.cumsum([0, 1, 2, 3, 4, 5]), dtype="u8")
             monitor.create_dataset("event_time_offset", data=np.zeros(21))
 
@@ -71,6 +77,50 @@ def test_monitor_counts_with_cutoffs(tmp_path, start, stop, expected):
     counts = __monitor_counts(filename, filter_by_time_start=start, filter_by_time_stop=stop)
     # Assert
     assert counts == expected
+
+
+@pytest.mark.parametrize(
+    "start_time, offset",
+    [
+        ("2020-01-01T00:00:00.000000000-05:00", "2020-01-01T00:00:02.000000000-05:00"),  # nanoseconds
+        ("2020-01-01T00:00:00.000000-05:00", "2020-01-01T00:00:02.000000-05:00"),  # microseconds
+        ("2020-01-01T00:00:00-05:00", "2020-01-01T00:00:02-05:00"),  # zone, no fractional seconds
+        ("2020-01-01T00:00:00", "2020-01-01T00:00:02"),  # no zone, no fractional seconds
+        ("2020-01-01T00:00:00.5-05:00", "2020-01-01T00:00:02.5-05:00"),  # fractional seconds with a zone
+        ("2020-01-01T00:00:00-05:00", "2020-01-01T00:00:02.000000000-05:00"),  # only one has fractional seconds
+        ("2020-01-01T00:00:00-05:00", "2020-01-01T07:00:02+02:00"),  # same instant in a different zone
+        ("2020-01-01T00:00:00Z", "2020-01-01T00:00:02.000000000Z"),  # UTC designator, only one has fractions
+        ("2020-01-01T00:00:00Z", "2020-01-01T00:00:02Z"),  # UTC designator, no fractional seconds
+    ],
+)
+def test_monitor_counts_pulse_times_relative_to_run_start(tmp_path, start_time, offset):
+    # Arrange: the pulses are recorded from a time 2 s after the run start, so they lie at 2, 3, ..., 7 s
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename, start_time=start_time, offset=offset)
+    # Act: the pulses at 3 s and 4 s, holding 2 and 3 events, are in the window
+    counts = __monitor_counts(filename, filter_by_time_start=3.0, filter_by_time_stop=5.0)
+    # Assert
+    assert counts == 5
+
+
+def test_monitor_counts_with_numeric_string_cutoffs(tmp_path):
+    # Arrange: cutoffs read from a reduction configuration may be strings
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename)
+    # Act: the pulses at 3 s and 4 s, holding 4 and 5 events, are in the window
+    counts = __monitor_counts(filename, filter_by_time_start="3.0", filter_by_time_stop="5.0")
+    # Assert
+    assert counts == 9
+
+
+def test_monitor_counts_without_offset_attribute(tmp_path):
+    # Arrange: without the ``offset`` attribute the pulse times are taken as seconds from the run start
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename, with_offset=False)
+    # Act: the pulses at 3 s and 4 s, holding 4 and 5 events, are in the window
+    counts = __monitor_counts(filename, filter_by_time_start=3.0, filter_by_time_stop=5.0)
+    # Assert
+    assert counts == 9
 
 
 def test_monitor_counts_without_events(tmp_path):

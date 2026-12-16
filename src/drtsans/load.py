@@ -73,7 +73,7 @@ def __iso_seconds_between(start: str, stop: str) -> float:
 
     def parse(iso_time: str) -> datetime:
         # truncate the fractional seconds to microseconds, since datetime.fromisoformat cannot parse nanoseconds
-        head, fraction, zone = re.fullmatch(r"([^.]*)(?:\.(\d+))?(.*)", iso_time).groups()
+        head, fraction, zone = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(.*)", iso_time).groups()
         return datetime.fromisoformat(f"{head}.{(fraction or '0')[:6].ljust(6, '0')}{zone}")
 
     return (parse(stop) - parse(start)).total_seconds()
@@ -151,11 +151,14 @@ def __monitor_counts(
         # events of pulse i are in [bounds[i], bounds[i + 1])
         bounds = np.append(nxmonitor["event_index"][:], nxmonitor["event_time_offset"].shape[0])
 
-    first = 0 if filter_by_time_start is None else np.searchsorted(pulse_times, filter_by_time_start, side="left")
+    # the cutoffs may be numeric strings when they come from the reduction configuration
+    first = (
+        0 if filter_by_time_start is None else np.searchsorted(pulse_times, float(filter_by_time_start), side="left")
+    )
     last = (
         len(pulse_times)
         if filter_by_time_stop is None
-        else np.searchsorted(pulse_times, filter_by_time_stop, side="left")
+        else np.searchsorted(pulse_times, float(filter_by_time_stop), side="left")
     )
     return int(bounds[last] - bounds[first]) if last > first else 0
 

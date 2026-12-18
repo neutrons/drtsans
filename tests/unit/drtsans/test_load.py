@@ -7,12 +7,12 @@ from unittest import mock
 
 # third party imports
 from mantid.kernel import FloatTimeSeriesProperty
-from mantid.simpleapi import CreateWorkspace, LoadEmptyInstrument, mtd
+from mantid.simpleapi import CreateSampleWorkspace, CreateWorkspace, DeleteWorkspace, LoadEmptyInstrument, mtd
 import numpy as np
 from numpy.testing import assert_array_almost_equal
 
 # package imports
-from drtsans.load import __monitor_counts, load_events
+from drtsans.load import __monitor_counts, _filter_by_time_options, _filter_monitor_workspace_by_time, load_events
 from drtsans.samplelogs import SampleLogs, periodic_index_log
 
 
@@ -36,6 +36,156 @@ def test_monitor_counts():
     # Assert the monitor counts
     assert __monitor_counts(filename) == total_counts
     os.remove(filename)
+
+
+def _write_monitor_file(
+    filename, with_events=True, start_time="2020-01-01T00:00:00.000000000-05:00", offset=None, with_offset=True
+):
+    """HDF5 file with 6 monitor pulses at 0, 1, ..., 5 s from the ``offset`` time, holding 1, 2, ..., 6 events.
+
+    The ``offset`` attribute of the pulse times is ``start_time`` unless ``offset`` is given, and it is
+    omitted when ``with_offset`` is False.
+    """
+    with h5py.File(filename, "w") as handle:
+        handle.create_dataset("entry/start_time", data=[start_time.encode()])
+        monitor = handle.create_group("entry/monitor1")
+        monitor.create_dataset("total_counts", data=[21], dtype="i")
+        if with_events:
+            pulses = monitor.create_dataset("event_time_zero", data=np.arange(6, dtype=float))
+            if with_offset:
+                pulses.attrs["offset"] = (offset or start_time).encode()
+            monitor.create_dataset("event_index", data=np.cumsum([0, 1, 2, 3, 4, 5]), dtype="u8")
+            monitor.create_dataset("event_time_offset", data=np.zeros(21))
+
+
+@pytest.mark.parametrize(
+    "start, stop, expected",
+    [
+        (None, None, 21),  # no cutoffs: the total
+        (2.0, None, 18),  # pulses at 2, 3, 4, 5 s
+        (None, 3.0, 6),  # pulses at 0, 1, 2 s
+        (1.0, 4.0, 9),  # pulses at 1, 2, 3 s; the pulse at 4 s is dropped
+        (1.5, 2.5, 3),  # pulse at 2 s
+        (2.5, 2.9, 0),  # no pulse inside the window
+    ],
+)
+def test_monitor_counts_with_cutoffs(tmp_path, start, stop, expected):
+    # Arrange
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename)
+    # Act
+    counts = __monitor_counts(filename, filter_by_time_start=start, filter_by_time_stop=stop)
+    # Assert
+    assert counts == expected
+
+
+@pytest.mark.parametrize(
+    "start_time, offset",
+    [
+        ("2020-01-01T00:00:00.000000000-05:00", "2020-01-01T00:00:02.000000000-05:00"),  # nanoseconds
+        ("2020-01-01T00:00:00.000000-05:00", "2020-01-01T00:00:02.000000-05:00"),  # microseconds
+        ("2020-01-01T00:00:00-05:00", "2020-01-01T00:00:02-05:00"),  # zone, no fractional seconds
+        ("2020-01-01T00:00:00", "2020-01-01T00:00:02"),  # no zone, no fractional seconds
+        ("2020-01-01T00:00:00.5-05:00", "2020-01-01T00:00:02.5-05:00"),  # fractional seconds with a zone
+        ("2020-01-01T00:00:00-05:00", "2020-01-01T00:00:02.000000000-05:00"),  # only one has fractional seconds
+        ("2020-01-01T00:00:00-05:00", "2020-01-01T07:00:02+02:00"),  # same instant in a different zone
+        ("2020-01-01T00:00:00Z", "2020-01-01T00:00:02.000000000Z"),  # UTC designator, only one has fractions
+        ("2020-01-01T00:00:00Z", "2020-01-01T00:00:02Z"),  # UTC designator, no fractional seconds
+    ],
+)
+def test_monitor_counts_pulse_times_relative_to_run_start(tmp_path, start_time, offset):
+    # Arrange: the pulses are recorded from a time 2 s after the run start, so they lie at 2, 3, ..., 7 s
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename, start_time=start_time, offset=offset)
+    # Act: the pulses at 3 s and 4 s, holding 2 and 3 events, are in the window
+    counts = __monitor_counts(filename, filter_by_time_start=3.0, filter_by_time_stop=5.0)
+    # Assert
+    assert counts == 5
+
+
+@pytest.mark.parametrize(
+    "start_time, offset",
+    [
+        ("2020-01-01T00:00:00", "2020-01-01T00:00:02Z"),  # only the pulse time offset has a time zone
+        ("2020-01-01T00:00:00Z", "2020-01-01T00:00:02"),  # only the run start has a time zone
+        ("2020-01-01T00:00:00Z", "not a time"),  # not an ISO-8601 time
+    ],
+)
+def test_monitor_counts_unrelated_time_stamps(tmp_path, start_time, offset):
+    # Arrange: the pulse times cannot be related to the run start
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename, start_time=start_time, offset=offset)
+    # Act
+    counts = __monitor_counts(filename, filter_by_time_start=3.0, filter_by_time_stop=5.0)
+    # Assert: the whole-run total is returned instead of raising
+    assert counts == 21
+
+
+def test_filter_monitor_workspace_by_time_event_workspace():
+    # Arrange
+    CreateSampleWorkspace(WorkspaceType="Event", NumBanks=1, BankPixelWidth=1, OutputWorkspace="monitors_event")
+    # Act
+    with mock.patch("drtsans.load.FilterByTime") as mock_filter:
+        _filter_monitor_workspace_by_time("monitors_event", 40, None)
+    # Assert: the cutoff is given as a float, in seconds
+    mock_filter.assert_called_once_with(
+        InputWorkspace="monitors_event", OutputWorkspace="monitors_event", StartTime=40.0
+    )
+    DeleteWorkspace("monitors_event")
+
+
+def test_filter_monitor_workspace_by_time_histogram_workspace():
+    # Arrange: a histogram monitor workspace cannot be filtered by time
+    CreateWorkspace(DataX=[0.0, 1.0], DataY=[1.0], OutputWorkspace="monitors_histogram")
+    # Act
+    with mock.patch("drtsans.load.FilterByTime") as mock_filter, mock.patch("drtsans.load.logger") as mock_logger:
+        _filter_monitor_workspace_by_time("monitors_histogram", 40.0, 100.0)
+    # Assert: the workspace is left unchanged and a warning is logged
+    mock_filter.assert_not_called()
+    mock_logger.warning.assert_called_once()
+    DeleteWorkspace("monitors_histogram")
+
+
+def test_filter_monitor_workspace_by_time_without_cutoffs_or_workspace():
+    # Act and Assert: nothing is done without cutoffs, or when the workspace does not exist
+    with mock.patch("drtsans.load.FilterByTime") as mock_filter:
+        _filter_monitor_workspace_by_time("monitors_missing", 40.0, 100.0)
+        CreateSampleWorkspace(WorkspaceType="Event", NumBanks=1, BankPixelWidth=1, OutputWorkspace="monitors_event")
+        _filter_monitor_workspace_by_time("monitors_event")
+    mock_filter.assert_not_called()
+    DeleteWorkspace("monitors_event")
+
+
+def test_monitor_counts_with_numeric_string_cutoffs(tmp_path):
+    # Arrange: cutoffs read from a reduction configuration may be strings
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename)
+    # Act: the pulses at 3 s and 4 s, holding 4 and 5 events, are in the window
+    counts = __monitor_counts(filename, filter_by_time_start="3.0", filter_by_time_stop="5.0")
+    # Assert
+    assert counts == 9
+
+
+def test_monitor_counts_without_offset_attribute(tmp_path):
+    # Arrange: without the ``offset`` attribute the pulse times are taken as seconds from the run start
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename, with_offset=False)
+    # Act: the pulses at 3 s and 4 s, holding 4 and 5 events, are in the window
+    counts = __monitor_counts(filename, filter_by_time_start=3.0, filter_by_time_stop=5.0)
+    # Assert
+    assert counts == 9
+
+
+def test_monitor_counts_without_events(tmp_path):
+    # Arrange: the file has the total only, so the cutoffs cannot be applied
+    filename = str(tmp_path / "monitor.h5")
+    _write_monitor_file(filename, with_events=False)
+    # Act
+    with mock.patch("drtsans.load.logger") as mock_logger:
+        counts = __monitor_counts(filename, filter_by_time_start=1.0)
+    # Assert
+    assert counts == 21
+    mock_logger.warning.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -152,6 +302,46 @@ class TestLoadEvents:
                 for i in range(0, len(detectors), step_size):
                     detector_id = detectors[i]
                     assert_array_almost_equal(compInfo.scaleFactor(int(detector_id)), scalings["detector1"])
+
+
+@pytest.mark.parametrize(
+    "start, stop, expected",
+    [
+        (None, None, {}),
+        (40, 100, {"StartTime": 40.0, "StopTime": 100.0}),
+        (None, 100, {"StopTime": 100.0}),
+        (40.5, None, {"StartTime": 40.5}),
+    ],
+)
+def test_filter_by_time_options(start, stop, expected):
+    options = _filter_by_time_options(start, stop)
+    assert options == expected
+    assert all(isinstance(value, float) for value in options.values())  # integers would be read as nanoseconds
+
+
+@pytest.mark.parametrize(
+    "start, stop",
+    [
+        (None, 0),  # Mantid takes a stop time of zero as the end of the run
+        (None, -5.0),
+        (None, "0"),
+        (40.0, 40.0),
+        (40.0, 10.0),
+        ("40", "10"),
+    ],
+)
+def test_filter_by_time_options_invalid_stop(start, stop):
+    # Act and Assert: a stop that is not positive, or not greater than the start, is rejected
+    with pytest.raises(ValueError, match="FilterByTimeStop"):
+        _filter_by_time_options(start, stop)
+
+
+def test_load_events_rejects_invalid_time_cutoffs():
+    # Act and Assert: the cutoffs are validated before any data is loaded
+    with mock.patch("drtsans.load.LoadEventAsWorkspace2D") as mock_load:
+        with pytest.raises(ValueError, match="FilterByTimeStop"):
+            load_events(run="CG2_9166", FilterByTimeStart=40.0, FilterByTimeStop=0.0)
+    mock_load.assert_not_called()
 
 
 if __name__ == "__main__":

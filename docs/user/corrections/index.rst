@@ -10,6 +10,7 @@ alphabetically by title.
    :caption: Universal
    :maxdepth: 2
 
+   /user/corrections/blocked_beam
    /user/corrections/transmission
 
 .. toctree::

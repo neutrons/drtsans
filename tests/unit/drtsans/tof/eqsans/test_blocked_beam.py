@@ -1,6 +1,8 @@
 import pytest
 from unittest.mock import Mock, patch
-from mantid.simpleapi import CreateWorkspace, DeleteWorkspace, mtd
+import numpy as np
+from mantid.simpleapi import AddSampleLog, CreateWorkspace, DeleteWorkspace, mtd
+from drtsans.load import sum_data
 from drtsans.tof.eqsans.blocked_beam import subtract_blocked_beam
 
 
@@ -123,3 +125,36 @@ def test_skips_subtraction_when_blocked_beam_data_is_none(sample_workspace):
     subtract_blocked_beam(
         input_workspace=sample_workspace, blocked_beam=blocked_beam, flux_method="proton charge", flux=Mock()
     )
+
+
+def test_multi_run_blocked_beam_is_normalized_by_the_summed_proton_charge(tmp_path):
+    """Runs summed like the loader sums them are normalized by the sum of their proton charges"""
+    x = [1, 2, 3, 4, 5]
+    counts = {"bb_run_1": ([10.0, 20.0, 30.0, 40.0], 2.0), "bb_run_2": ([5.0, 15.0, 25.0, 35.0], 3.0)}
+    for name, (y, charge) in counts.items():
+        CreateWorkspace(DataX=x, DataY=y, DataE=np.sqrt(y), UnitX="Wavelength", OutputWorkspace=name)
+        AddSampleLog(Workspace=name, LogName="gd_prtn_chrg", LogText=str(charge), LogType="Number")
+    # flat flux of value one over a range wider than the data, in the format read by LoadAscii
+    flux_file = tmp_path / "flat_flux.txt"
+    flux_file.write_text("".join(f"{wavelength}\t1.0\t0.0\n" for wavelength in range(0, 7)))
+    sample_y, sample_e = np.array([100.0, 200.0, 300.0, 400.0]), np.array([3.0, 4.0, 5.0, 6.0])
+    CreateWorkspace(DataX=x, DataY=sample_y, DataE=sample_e, UnitX="Wavelength", OutputWorkspace="bb_sample")
+    try:
+        merged = sum_data(["bb_run_1", "bb_run_2"], output_workspace="bb_multirun_raw_histo")
+        blocked_beam = Mock()
+        blocked_beam.data = "bb_multirun_raw_histo"
+
+        subtract_blocked_beam(
+            input_workspace="bb_sample", blocked_beam=blocked_beam, flux_method="proton charge", flux=str(flux_file)
+        )
+
+        total_counts = np.array([15.0, 35.0, 55.0, 75.0])
+        normalized = total_counts / (2.0 + 3.0)
+        normalized_error = np.sqrt(total_counts) / (2.0 + 3.0)
+        assert merged.getRun().getProperty("gd_prtn_chrg").value == pytest.approx(5.0)
+        assert mtd["bb_sample"].y(0) == pytest.approx(sample_y - normalized)
+        assert mtd["bb_sample"].e(0) == pytest.approx(np.sqrt(sample_e**2 + normalized_error**2))
+    finally:
+        for name in ["bb_run_1", "bb_run_2", "bb_sample", "bb_multirun_raw_histo", "bb_multirun_processed_histo"]:
+            if name in mtd:
+                DeleteWorkspace(name)

@@ -6,7 +6,8 @@ Blocked Beam
 A blocked-beam run is measured with the neutron beam blocked in front of the sample, so that the detector records only
 the counts that do not come from scattering by the sample, for example detector noise and ambient background. The
 run is subtracted from the data as a background. The correction is optional and is selected with the parameter
-``blockedBeamRunNumber``. This page describes the correction as implemented for EQSANS.
+``blockedBeamRunNumber``. This page describes the correction as implemented for EQSANS, and, in the last section, as
+implemented for GPSANS and BIOSANS, where the order of the steps is different.
 
 Order of the Corrections on EQSANS
 ----------------------------------
@@ -94,3 +95,26 @@ The background and empty-beam runs are summed in the same way.
 The runs must have been measured with the same instrument configuration. The software checks only that the
 wavelength bands of the runs agree, and raises an error when they do not. Other differences between the runs are not
 detected, and it is the responsibility of the user to supply runs that have the same configuration.
+
+GPSANS and BIOSANS
+------------------
+
+On GPSANS and BIOSANS the blocked-beam run goes through the same chain of corrections as the sample, and the
+corrected blocked beam is then subtracted from the corrected sample. The following steps are applied in this order to
+the sample:
+
+#. centering of the detector;
+#. subtraction of the dark current;
+#. normalization by time or by monitor counts, as selected with ``normalization``;
+#. masks, solid-angle correction and sensitivity correction;
+#. **subtraction of the blocked beam**;
+#. transmission correction, background subtraction, thickness normalization and absolute scaling.
+
+The background run is prepared in the same way, the blocked beam is subtracted from it before its transmission
+correction, and it is then subtracted from the sample. The subtraction is the one of the equation above, applied to
+the corrected data :math:`I` and to the corrected blocked beam :math:`I'_{BB}` of these instruments. There is no
+restriction on the normalization method.
+
+Several blocked-beam runs are accepted in the same forms as on EQSANS. The runs of a comma-separated string are loaded
+one by one and summed into one workspace, together with the logs used for the normalization (the duration and the
+monitor counts). As on EQSANS, the user is responsible for supplying runs that have the same configuration.

@@ -20,6 +20,14 @@ drtsans.tof.eqsans.azimuthal\_average\_1D module
    :undoc-members:
    :show-inheritance:
 
+drtsans.tof.eqsans.blocked\_beam module
+---------------------------------------
+
+.. automodule:: drtsans.tof.eqsans.blocked_beam
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 drtsans.tof.eqsans.cfg module
 -----------------------------
 

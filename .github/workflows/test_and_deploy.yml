@@ -37,11 +37,20 @@ jobs:
           echo "chromium enables testing HTML reports"
           pixi run playwright install chromium --with-deps
 
-      - name: Configure Git credentials for code.ornl.gov
+      - name: Setup SSH agent
         env:
-          TOKEN: ${{ secrets.DRTSANS_DATA_READ_TOKEN }}
+          SSH_PRIVATE_KEY: ${{ secrets.ID_ED25519_CHALKHAWK }}
         run: |
-          git config --global url."https://gitlab-ci-token:${TOKEN}@code.ornl.gov/".insteadOf "https://code.ornl.gov/"
+          mkdir -p ~/.ssh
+          ssh-keyscan -H code.ornl.gov >> ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> $GITHUB_ENV
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> $GITHUB_ENV
+          printf "%s\n" "$SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
+
+      - name: Set remote and run Git commands
+        run: |
+          git config --global url."git@code.ornl.gov:".insteadOf "https://code.ornl.gov/"
 
       - name: Run unit tests
         run: |

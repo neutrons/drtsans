@@ -37,16 +37,20 @@ jobs:
           echo "chromium enables testing HTML reports"
           pixi run playwright install chromium --with-deps
 
-      - name: Configure Git credentials for code.ornl.gov
+      - name: Setup SSH agent
         env:
-          TOKEN: ${{ secrets.DRTSANS_DATA_READ_TOKEN }}
+          SSH_PRIVATE_KEY: ${{ secrets.ID_ED25519_CHALKHAWK }}
         run: |
-          git config --global url."https://gitlab-ci-token:${TOKEN}@code.ornl.gov/".insteadOf "https://code.ornl.gov/"
+          mkdir -p ~/.ssh
+          ssh-keyscan -H code.ornl.gov >> ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> $GITHUB_ENV
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> $GITHUB_ENV
+          printf "%s\n" "$SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
 
-      - name: Run unit tests
+      - name: drtsans-data set remote and update submodule
         run: |
-          pixi run versioningit -w
-          # code.ornl.gov intermittently answers 403; retry after increasing waits
+          git submodule set-url -- tests/data/drtsans-data git@code.ornl.gov:sns-hfir-scse/infrastructure/test-data/drtsans-data.git
           for wait in 60 120 240 0; do
             git submodule update --init && break
             if [ "${wait}" -eq 0 ]; then
@@ -56,6 +60,10 @@ jobs:
             echo "::warning::Fetching the test data failed; retrying in ${wait} s"
             sleep "${wait}"
           done
+
+      - name: Run unit tests
+        run: |
+          pixi run versioningit -w
           pixi run unit-test
           mv .coverage .coverage.unit
 

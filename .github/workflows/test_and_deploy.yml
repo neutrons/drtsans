@@ -50,7 +50,7 @@ jobs:
 
       - name: debug
         run: |
-          du -ksch ./tests/data/drtsans-data/*
+          du -ksch ./tests/data/drtsans-data/* || true
 
       - name: drtsans-data set remote and update submodule
         run: |
@@ -67,7 +67,7 @@ jobs:
 
       - name: debug
         run: |
-          du -ksch ./tests/data/drtsans-data/*
+          du -ksch ./tests/data/drtsans-data/* || true
 
       - name: Run unit tests
         run: |

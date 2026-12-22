@@ -48,10 +48,26 @@ jobs:
           echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> $GITHUB_ENV
           printf "%s\n" "$SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
 
+      - name: debug
+        run: |
+          du -ksch ./tests/data/drtsans-data/*
+
       - name: drtsans-data set remote and update submodule
         run: |
           git submodule set-url -- tests/data/drtsans-data git@code.ornl.gov:sns-hfir-scse/infrastructure/test-data/drtsans-data.git
-          git submodule update --init
+          for wait in 60 120 240 0; do
+            git submodule update --init && break
+            if [ "${wait}" -eq 0 ]; then
+              echo "::error::Could not fetch the test data after 4 attempts"
+              exit 1
+            fi
+            echo "::warning::Fetching the test data failed; retrying in ${wait} s"
+            sleep "${wait}"
+          done
+
+      - name: debug
+        run: |
+          du -ksch ./tests/data/drtsans-data/*
 
       - name: Run unit tests
         run: |

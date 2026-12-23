@@ -57,8 +57,8 @@ proton charge, so that both are expressed per unit of flux and per unit of proto
 Subtraction
 ^^^^^^^^^^^
 
-The normalized blocked beam is subtracted from the normalized data :math:`I`, bin by bin, with the scale factor one
-and without a scale uncertainty:
+The normalized blocked beam is rebinned to the wavelength bins of the data, and then subtracted from the normalized
+data :math:`I`, bin by bin, with the scale factor one and without a scale uncertainty:
 
 .. math::
 
@@ -71,7 +71,7 @@ Normalization Method
 
 The EQSANS blocked-beam correction is defined for the normalization by proton charge, ``"normalization": "Total
 charge"``. With ``"Time"`` the reduction parameters are rejected when a blocked-beam run is given. With
-``"Monitor"``, the subtraction of the blocked beam is skipped with a warning, and the EQSANS reduction does not
+``"Monitor"``, the EQSANS reduction raises a ``RuntimeError`` when the files are loaded, because it does not
 support this normalization yet.
 
 Several Blocked-Beam Runs
@@ -104,7 +104,7 @@ corrected blocked beam is then subtracted from the corrected sample. The followi
 the sample:
 
 #. centering of the detector;
-#. subtraction of the dark current;
+#. subtraction of the dark current, if ``darkFileName`` is set;
 #. normalization by time or by monitor counts, as selected with ``normalization``;
 #. masks, solid-angle correction and sensitivity correction;
 #. **subtraction of the blocked beam**;

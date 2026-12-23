@@ -86,8 +86,10 @@ def test_blocked_beam_with_several_runs(has_sns_mount, tmp_path):
         # the counts agree to about 1e-5 (the sign depends on the order of the runs), not exactly.
         assert merged_counts == pytest.approx(sum(single_counts), rel=2e-5)
         assert merged_charge == pytest.approx(sum(single_charges), rel=1e-6)
-        # Criterion 3: the merged rate per proton charge lies between the extreme single-run rates
+        # Criterion 3: the merged rate per proton charge lies between the extreme single-run rates, within the
+        # tolerance of criterion 2 because single-run rates can be closer to each other than the band-edge effect
         rates = [counts / charge for counts, charge in single_runs]
-        assert min(rates) <= merged_counts / merged_charge <= max(rates)
+        merged_rate = merged_counts / merged_charge
+        assert min(rates) * (1 - 2e-5) <= merged_rate <= max(rates) * (1 + 2e-5)
     finally:
         mtd.clear()

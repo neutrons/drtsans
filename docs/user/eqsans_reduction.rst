@@ -144,5 +144,4 @@ Other EQSANS-specific documentation
 .. toctree::
    :maxdepth: 1
 
-   /user/corrections/inelastic_incoherent
    /user/gpr_analysis

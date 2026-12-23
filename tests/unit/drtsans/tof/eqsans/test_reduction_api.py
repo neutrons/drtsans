@@ -36,9 +36,11 @@ def _remove(reduction_config, extra_run_numbers):
 @pytest.mark.parametrize(
     "blocked_beam",
     ["188984", "112345,112346", "112345, 112346", "112345,112346,112347"],
-    ids=["single", "comma", "comma-space", "range-expanded"],
+    ids=["single", "comma", "comma-space", "three-runs"],
 )
 def test_blocked_beam_removed_by_raw_run_string(blocked_beam):
+    # the reduction configuration carries the runs in blockedBeamRunNumber, and only extra_run_numbers names the
+    # workspaces to remove, so a multi-run blocked beam must not be parsed as a single run number
     (blocked_beam_ws,) = _register(blocked_beam)
     (unrelated_ws,) = _register("999")
 
@@ -46,15 +48,6 @@ def test_blocked_beam_removed_by_raw_run_string(blocked_beam):
 
     assert blocked_beam_ws not in mtd
     assert unrelated_ws in mtd
-
-
-def test_multi_run_blocked_beam_does_not_raise_in_the_reduction_config():
-    # the reduction configuration carries the runs in blockedBeamRunNumber; only extra_run_numbers names workspaces
-    (blocked_beam_ws,) = _register("112345, 112346")
-
-    _remove({"blockedBeamRunNumber": "112345, 112346"}, ["112345, 112346"])
-
-    assert blocked_beam_ws not in mtd
 
 
 @pytest.mark.parametrize("blocked_beam", [None, "", "missing"], ids=["none", "empty", "absent-key"])

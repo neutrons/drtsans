@@ -9,7 +9,9 @@ The test requires access to ``/SNS/EQSANS/IPTS-37618/nexus`` and validates the
 scientific result of the sensitivity map rather than comparing NeXus files
 byte-for-byte.  It generates a sensitivity map, uses it in the H2O reduction,
 and checks the high-Q flatness of every wavelength-band profile before the
-inelastic incoherent correction.
+inelastic incoherent correction. The reduction uses the three blocked-beam runs
+188984, 186057 and 186173, which are summed; the sensitivity map uses run 188984,
+because the sensitivity preparation accepts one blocked-beam run.
 """
 
 from pathlib import Path
@@ -101,7 +103,7 @@ def _reduction_input(sensitivity_file: Path, output_directory: Path) -> dict:
             "useDefaultMask": True,
             "darkFileName": "/bin/true",
             "normalization": "Total charge",
-            "blockedBeamRunNumber": "188984",
+            "blockedBeamRunNumber": "188984,186057,186173",
             "beamFluxFileName": "/SNS/EQSANS/shared/NeXusFiles/EQSANS/2026B_mp/bl6_flux_2026B_aug_rebinned.txt",
             "sensitivityFileName": str(sensitivity_file),
             "useSolidAngleCorrection": True,
@@ -173,7 +175,7 @@ def test_eqsans_sensitivity_produces_flat_h2o_profiles(has_sns_mount, tmp_path):
         pytest.skip("SNS EQSANS data mount is not available")
 
     # Check all runs before starting Mantid so a partial reduction is not mistaken for a test result.
-    required_runs = (188969, 188970, 188974, 188978, 188982, 188984)
+    required_runs = (188969, 188970, 188974, 188978, 188982, 188984, 186057, 186173)
     missing_runs = [run for run in required_runs if not (DATA_DIRECTORY / f"EQSANS_{run}.nxs.h5").is_file()]
     if missing_runs:
         pytest.skip(f"Required IPTS-37618 runs are not available: {missing_runs}")

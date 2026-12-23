@@ -459,9 +459,6 @@ def remove_workspaces(
     if "darkFileName" in reduction_config and reduction_config["darkFileName"]:
         run_number = extract_run_number(reduction_config["darkFileName"])
         ws_to_remove.append(f"{prefix}_{instrument_name}_{run_number}_raw_histo")
-    if "blockedBeamRunNumber" in reduction_config and reduction_config["blockedBeamRunNumber"]:
-        run_number = extract_run_number(reduction_config["blockedBeamRunNumber"])
-        ws_to_remove.append(f"{prefix}_{instrument_name}_{run_number}_raw_histo")
     for ws_name in ws_to_remove:
         # Remove existing workspaces, this is to guarantee that all the data is loaded correctly
         if registered_workspace(ws_name):

@@ -83,7 +83,9 @@ run identifiers or NeXus paths. For example, all of the following are valid:
 
 ``BLOCKED_BEAM_RUNS``
    Optional blocked-beam measurement. Omit this setting when this background
-   is not required. Default: omitted.
+   is not required. Default: omitted. This setting takes exactly one run. It
+   differs from ``blockedBeamRunNumber`` of the EQSANS reduction, where several
+   runs can be given and are summed.
 
 ``EMPTY_CELL_RUNS``
    Optional empty-cell measurement. Omit this setting when this background is

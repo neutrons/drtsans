@@ -361,6 +361,31 @@ def test_process_single_configuration_thickness_absolute_scale(generic_workspace
     assert_equal(output.extractY(), [[15], [30], [45], [60]])
 
 
+@pytest.mark.parametrize("keep_processed_workspaces", [True, False], ids=["keep", "remove"])
+@pytest.mark.parametrize("generic_workspace", [{"intensities": [[1, 2], [3, 4]]}], indirect=True)
+def test_pre_process_single_configuration_blocked_beam_cleanup(
+    keep_processed_workspaces, generic_workspace, clean_workspace
+):
+    """The processed blocked beam is removed unless the processed workspaces are kept"""
+    ws = generic_workspace
+    clean_workspace(ws)
+    processed_name = "bb_test_processed_histo"
+    CreateWorkspace(DataX=[0, 1], DataY=[1], OutputWorkspace=processed_name)
+    clean_workspace(processed_name)
+
+    # the blocked beam subtraction is replaced, since the test only checks the cleanup of its workspace
+    with mock.patch("drtsans.tof.eqsans.reduction_api.subtract_blocked_beam"):
+        pre_process_single_configuration(
+            ws_mon_pair(data=ws, monitor=None),
+            bkg_ws_raw=ws_mon_pair(data=None, monitor=None),
+            blocked_beam=ws_mon_pair(data="bb_test_raw_histo", monitor=None),
+            solid_angle=False,
+            keep_processed_workspaces=keep_processed_workspaces,
+        )
+
+    assert (processed_name in mtd) is keep_processed_workspaces
+
+
 @mock.patch("drtsans.tof.eqsans.api.allow_overwrite")
 @mock.patch("drtsans.tof.eqsans.api.plot_i1d")
 @mock.patch("drtsans.tof.eqsans.api.plot_IQazimuthal")

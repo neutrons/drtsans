@@ -572,7 +572,7 @@ def pre_process_single_configuration(
     absolute_scale: float
         absolute scaling value for standard method
     keep_processed_workspaces: bool
-        flag to keep the processed background workspace
+        flag to keep the processed background and blocked beam workspaces
 
     Returns
     -------
@@ -642,6 +642,12 @@ def pre_process_single_configuration(
 
         if not keep_processed_workspaces:
             bkgd_ws.delete()
+
+    # the processed blocked beam is shared by the sample and the background, so remove it once both are processed
+    if not keep_processed_workspaces and blocked_beam is not None and blocked_beam.data is not None:
+        blocked_ws_name = str(blocked_beam.data).replace("_raw_histo", "_processed_histo")
+        if registered_workspace(blocked_ws_name):
+            mtd.remove(blocked_ws_name)
 
     # finalize with absolute scale and thickness
     sample_ws = normalize_by_thickness(sample_ws, thickness)

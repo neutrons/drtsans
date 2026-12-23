@@ -41,7 +41,7 @@ jobs:
         env:
           TOKEN: ${{ secrets.DRTSANS_DATA_READ_TOKEN }}
         run: |
-          git config --global url."https://gitlab-ci-token:${TOKEN}@code.ornl.gov/".insteadOf "https://code.ornl.gov/"
+          git config --global url."https://gitlab+deploy-token-565:${TOKEN}@code.ornl.gov/".insteadOf "https://code.ornl.gov/"
 
       - name: Run unit tests
         run: |

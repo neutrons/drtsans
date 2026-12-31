@@ -37,6 +37,12 @@ jobs:
           path: .git/modules/tests/data/drtsans-data/lfs/objects
           key: ${{ runner.os }}-sub-lfs-${{ hashFiles('.submodule-lfs-oids') }}
 
+      - name: Configure Git credentials for code.ornl.gov
+        env:
+          TOKEN: ${{ secrets.DRTSANS_DATA_READ_TOKEN }}
+        run: |
+          git config --global url."https://gitlab+deploy-token-565:${TOKEN}@code.ornl.gov/".insteadOf "https://code.ornl.gov/"
+
       - name: Pull LFS files from remote (only on cache miss)
         if: steps.cache-check.outputs.cache-hit != 'true'
         working-directory: tests/data/drtsans-data

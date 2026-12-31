@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - next
+      - idigs_gh_caching
     paths:
       - 'tests/data/drtsans-data'
       - '.gitmodules'

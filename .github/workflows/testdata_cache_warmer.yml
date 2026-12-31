@@ -9,6 +9,7 @@ on:
     paths:
       - 'tests/data/drtsans-data'
       - '.gitmodules'
+      - 'inert.txt'
   # 2. Keep the cache alive so GitHub doesn't evict it after 7 days of inactivity
   schedule:
     - cron: '0 4 * * 1' # Runs every Monday at 4:00 AM UTC

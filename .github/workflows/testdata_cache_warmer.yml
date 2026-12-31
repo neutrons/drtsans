@@ -1,4 +1,4 @@
-name: Test Data Cache Warmer - Submodule LFS Cache
+name: Warm Test Data Cache
 
 on:
   # 1. Warm whenever next is updated (especially when the submodule pointer changes)

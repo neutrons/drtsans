@@ -1,0 +1,48 @@
+name: Test Data Cache Warmer - Submodule LFS Cache
+
+on:
+  # 1. Warm whenever next is updated (especially when the submodule pointer changes)
+  push:
+    branches:
+      - next
+    paths:
+      - 'tests/data/drtsans-data'
+      - '.gitmodules'
+  # 2. Keep the cache alive so GitHub doesn't evict it after 7 days of inactivity
+  schedule:
+    - cron: '0 4 * * 1' # Runs every Monday at 4:00 AM UTC
+  # 3. Allow manual runs from the GitHub Actions UI
+  workflow_dispatch:
+
+jobs:
+  populate-lfs-cache:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo and submodules without LFS
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+          lfs: false
+
+      - name: Generate LFS object manifest
+        working-directory: tests/data/drtsans-data
+        run: git lfs ls-files -l | cut -d' ' -f1 | sort > ${{ github.workspace }}/.submodule-lfs-oids
+
+      - name: Check if cache already exists
+        id: cache-check
+        uses: actions/cache/restore@v4
+        with:
+          path: .git/modules/tests/data/drtsans-data/lfs/objects
+          key: ${{ runner.os }}-sub-lfs-${{ hashFiles('.submodule-lfs-oids') }}
+
+      - name: Pull LFS files from remote (only on cache miss)
+        if: steps.cache-check.outputs.cache-hit != 'true'
+        working-directory: tests/data/drtsans-data
+        run: git lfs pull
+
+      - name: Populate LFS cache
+        if: steps.cache-check.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .git/modules/tests/data/drtsans-data/lfs/objects
+          key: ${{ runner.os }}-sub-lfs-${{ hashFiles('.submodule-lfs-oids') }}

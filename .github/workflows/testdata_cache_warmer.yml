@@ -28,14 +28,14 @@ jobs:
 
       - name: Generate LFS object manifest
         working-directory: tests/data/drtsans-data
-        run: git lfs ls-files -l | cut -d' ' -f1 | sort > ${{ github.workspace }}/.submodule-lfs-oids
+        run: git lfs ls-files -l | cut -d' ' -f1 | sort > ${{ github.workspace }}/.submodule-drtsans-data-lfs-oids
 
       - name: Check if cache already exists
         id: cache-check
         uses: actions/cache/restore@v4
         with:
           path: .git/modules/tests/data/drtsans-data/lfs/objects
-          key: ${{ runner.os }}-sub-lfs-${{ hashFiles('.submodule-lfs-oids') }}
+          key: drtsans-data-${{ hashFiles('.submodule-drtsans-data-lfs-oids') }}
 
       - name: Configure Git credentials for code.ornl.gov
         env:
@@ -53,4 +53,4 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .git/modules/tests/data/drtsans-data/lfs/objects
-          key: ${{ runner.os }}-sub-lfs-${{ hashFiles('.submodule-lfs-oids') }}
+          key: drtsans-data-${{ hashFiles('.submodule-drtsans-data-lfs-oids') }}
